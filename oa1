@@ -22,7 +22,7 @@ use strict;
 use Socket;
 use Config;
 
-my $VERSION = '0.1.19';
+my $VERSION = '0.1.20';
 
 # ---------------------------------------------------------------- state --
 my %cfg = (
@@ -975,6 +975,10 @@ Tools you can use (one JSON object per ```tool block):
          list a directory, optional glob like *.c
   bash   {"tool":"bash","args":{command [timeout]}}
          run a shell command, stdout+stderr merged, default timeout 30s
+  search {"tool":"search","args":{query [max_results]}}
+         web search through the proxy (keenable); numbered title/url/snippet results
+  fetch  {"tool":"fetch","args":{url [max_bytes]}}
+         fetch a url through the proxy, page content as markdown
   done   {"tool":"done","args":{summary}}
          call this when the task is finished
 SPEC
@@ -1050,6 +1054,26 @@ sub tool_schemas {
                     limit => { type => 'integer', description => 'max entries, default 200' },
                 },
             },
+        } },
+        { type => 'function', function => {
+            name => 'search',
+            description => 'Web search through the oa-proxy (keenable.ai). Returns numbered results: title, url, snippet.',
+            parameters => { type => 'object',
+                properties => {
+                    query => { type => 'string', description => 'the search query' },
+                    max_results => { type => 'integer', description => '1-20, default 6' },
+                },
+                required => ['query'] },
+        } },
+        { type => 'function', function => {
+            name => 'fetch',
+            description => 'Fetch a url through the oa-proxy and return the page content as markdown text.',
+            parameters => { type => 'object',
+                properties => {
+                    url => { type => 'string', description => 'the http or https url to fetch' },
+                    max_bytes => { type => 'integer', description => 'max content bytes, default 65536, max 262144' },
+                },
+                required => ['url'] },
         } },
     ];
 }
@@ -1230,18 +1254,102 @@ sub approve {
     return 'the human declined to run this command';
 }
 
+# the proxy tools: search and fetch reach out to the network, and an old box
+# does no https, so both go through an oa-proxy (the modern box does the
+# https work and returns plain http to us). they are model tools, not just
+# /search at the prompt: a task that needs the web can do it itself.
+
+sub proxy_tool_error {
+    return 'no proxy set - the human needs to run: /proxy host:port (an oa-proxy)';
+}
+
+sub tool_search {
+    my ($args) = @_;
+    my $q = $args->{query};
+    $q = $args->{q} if !defined $q && defined $args->{q};
+    return { ok => 0, output => 'missing "query" argument' } unless defined $q && length $q;
+    return { ok => 0, output => proxy_tool_error() } unless length $cfg{proxy};
+    my $mr = (defined $args->{max_results} && $args->{max_results} =~ /^\d+$/) ? $args->{max_results} : 6;
+    $mr = 6 if $mr < 1;
+    $mr = 20 if $mr > 20;
+    my $body = json_enc({ query => $q, max_results => $mr });
+    # the model is waiting on this; a wedged proxy must not hang the loop
+    alarm(60) if $cfg{timeout} <= 0;
+    my ($st, $out, $err) = http_req('POST', "http://$cfg{proxy}/search", $body, undef);
+    alarm(0) if $cfg{timeout} <= 0;
+    if (defined $err && length $err) {
+        return { ok => 0, output => "search failed: $err" };
+    }
+    my ($d, $je) = json_dec($out);
+    if ($je || ref($d) ne 'HASH') {
+        my $m = (ref($d) eq 'HASH' && length $d->{error}) ? $d->{error} : ($je || "bad reply from the proxy (http $st)");
+        return { ok => 0, output => "search: $m" };
+    }
+    return { ok => 0, output => "search: $d->{error}" } if length $d->{error};
+    my $res = $d->{results};
+    my ($out2, $i) = ('', 0);
+    if (ref($res) eq 'ARRAY') {
+        my $r;
+        for $r (@$res) {
+            next unless ref($r) eq 'HASH';
+            $i++;
+            my $title = defined $r->{title} ? $r->{title} : '';
+            my $url   = defined $r->{url}   ? $r->{url}   : '';
+            my $snip  = defined $r->{snippet} ? $r->{snippet} : '';
+            $out2 .= "$i. $title\n";
+            $out2 .= "   $url\n" if length $url;
+            if (length $snip) {
+                $snip =~ s/\s+/ /g;
+                $snip = substr($snip, 0, 400) . '...' if length($snip) > 400;
+                $out2 .= "   $snip\n";
+            }
+        }
+    }
+    return { ok => 1, output => ($i ? $out2 : "no results for: $q") };
+}
+
+sub tool_fetch {
+    my ($args) = @_;
+    my $u = $args->{url};
+    return { ok => 0, output => 'missing "url" argument' } unless defined $u && $u =~ m!^https?://!;
+    return { ok => 0, output => proxy_tool_error() } unless length $cfg{proxy};
+    my $max = (defined $args->{max_bytes} && $args->{max_bytes} =~ /^\d+$/) ? $args->{max_bytes} : 65536;
+    $max = 65536 if $max < 1024;
+    $max = 262144 if $max > 262144;
+    my $body = json_enc({ url => $u, format => 'markdown', max_bytes => $max });
+    alarm(120) if $cfg{timeout} <= 0;
+    my ($st, $out, $err) = http_req('POST', "http://$cfg{proxy}/fetch", $body, undef);
+    alarm(0) if $cfg{timeout} <= 0;
+    if (defined $err && length $err) {
+        return { ok => 0, output => "fetch failed: $err" };
+    }
+    my ($d, $je) = json_dec($out);
+    if ($je || ref($d) ne 'HASH') {
+        return { ok => 0, output => "fetch: bad reply from the proxy (http $st)" };
+    }
+    return { ok => 0, output => "fetch: $d->{error}" } if length $d->{error};
+    my $text = defined $d->{text} ? $d->{text} : '';
+    my $fmt  = defined $d->{format} ? $d->{format} : 'text';
+    my $hdr  = "--- $u ($fmt, " . length($text) . " bytes" . (length($text) >= $max ? ', truncated' : '') . ") ---\n";
+    return { ok => 1, output => clip_out($hdr . $text) };
+}
+
 my %TOOLS = (
     read  => \&tool_read,
     write => \&tool_write,
     edit  => \&tool_edit,
     list  => \&tool_list,
-    bash  => \&tool_bash,
-    sh    => \&tool_bash,
-    shell => \&tool_bash,
-    exec  => \&tool_bash,
-    run   => \&tool_bash,
-    ls    => \&tool_list,
-    cat   => \&tool_read,
+    bash       => \&tool_bash,
+    sh         => \&tool_bash,
+    shell      => \&tool_bash,
+    exec       => \&tool_bash,
+    run        => \&tool_bash,
+    ls         => \&tool_list,
+    cat        => \&tool_read,
+    search     => \&tool_search,
+    web_search => \&tool_search,
+    fetch      => \&tool_fetch,
+    web_fetch  => \&tool_fetch,
 );
 
 # ---------------------------------------------------------------- agent --
@@ -1285,6 +1393,7 @@ sub system_prompt {
           . "short commands and small edits.\n\n";
     $s .= "Environment\n  host: $host\n";
     $s .= "  os:   $os\n" if length $os;
+    $s .= "  proxy: $cfg{proxy} (web search and fetch)\n" if length $cfg{proxy};
     $s .= "  perl: $]\n  cwd:  $cwd\n\n";
     if ($cfg{tools} && native_active()) {
         # native mode: the model calls tools through the api. it was trained
@@ -1292,7 +1401,8 @@ sub system_prompt {
         # end the task with. it ends the task the way it was trained to:
         # by answering with no tool call.
         $s .= "How to act\n"
-            . "You have tools you can call through the api: read, write, edit, list, bash. "
+            . "You have tools you can call through the api: read, write, edit, list, bash, search, fetch. "
+            . "search and fetch go through the configured proxy - the internet side of this box. "
             . "Call a tool whenever you need one; the system runs it and returns the result "
             . "in the next message. Never say you cannot run something - call the tool "
             . "instead. Questions about this machine - what it is, what is installed, what "
@@ -1499,7 +1609,7 @@ sub run_tool {
     my ($c) = @_;
     return { tool => '?', ok => 0, output => $c->{error} } if defined $c->{error};
     my $f = $TOOLS{ $c->{tool} };
-    return { tool => $c->{tool}, ok => 0, output => "unknown tool \"$c->{tool}\" (have: read write edit list bash done)" }
+    return { tool => $c->{tool}, ok => 0, output => "unknown tool \"$c->{tool}\" (have: read write edit list bash search fetch done)" }
         unless $f;
     my $r = &$f($c->{args});
     $r->{tool} = $c->{tool};

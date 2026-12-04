@@ -318,6 +318,21 @@ in the session (`--proxy off` ignores one the rc file set).
 
 ## changelog
 
+0.1.20
+- the agent can use the web now: `search` and `fetch` are model tools in
+  `oa1`, not just `/search` at the prompt. a task that needs the web does
+  it itself: `search {query, max_results}` asks the proxy (keenable) and
+  comes back with numbered title/url/snippet results; `fetch {url,
+  max_bytes}` pulls a page back as markdown. both go through the
+  configured oa-proxy (the old box does no https, so the proxy is the
+  internet side of the machine), both are in the native `tools` array and
+  in the fence spec, and the proxy address shows up in the model's
+  environment block so it knows the box has an internet side. with no
+  proxy configured the tools fail with a message the model can relay:
+  "no proxy set - the human needs to run: /proxy host:port". a wedged
+  proxy cannot hang the loop: the tools arm their own alarm (60s search,
+  120s fetch) when the session has no per-call timeout.
+
 0.1.19
 - `oa1` calls tools through the api now, the way a trained model expects.
   the request carries a `tools` array of function schemas; the answer comes

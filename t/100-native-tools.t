@@ -356,4 +356,145 @@ sub run_oa1 {
     unlink File::Spec->catfile($dir, 'out.txt');
 }
 
+# ---------------------------------------------------------------------------
+# 6. the proxy as model tools: the model calls search, oa1 posts to the
+#    proxy's /search, the results come back as a role:tool message; the
+#    model then calls fetch, the proxy's /fetch answers; the task ends.
+# ---------------------------------------------------------------------------
+{
+    my $plog = File::Spec->catfile($dir, 'proxy.log');
+    my $psrv = IO::Socket::INET->new(
+        Listen => 8, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1,
+    ) or plan skip_all => "cannot listen (proxy): $!";
+    my $pp = $psrv->sockport;
+    my $pids = spawn(sub {
+        my ($n, $c, $head, $body);
+        my $LOG;
+        open($LOG, '>', $plog) or exit 1;
+        $LOG->autoflush(1);
+        for $n (1 .. 2) {
+            $c = $psrv->accept or last;
+            ($head, $body) = read_request($c);
+            print $LOG "=== request $n\n$head\n$body\n";
+            print $c "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n";
+            if ($head =~ m{^POST /search}) {
+                print $c '{"results":[{"title":"Agent","url":"https://metacpan.org/pod/Agent","snippet":"A Perl agent interface."}],"keyless":1}
+';
+            } else {
+                print $c '{"ok":1,"text":"page body here","format":"markdown","bytes":15}
+';
+            }
+            close $c;
+        }
+    });
+    close $psrv;
+
+    my $log = File::Spec->catfile($dir, 'proxytools.log');
+    my $srv = IO::Socket::INET->new(
+        Listen => 8, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1,
+    ) or plan skip_all => "cannot listen (endpoint): $!";
+    my $port = $srv->sockport;
+    my $pid = spawn(sub {
+        my ($n, $c, $head, $body);
+        my $LOG;
+        open($LOG, '>', $log) or exit 1;
+        $LOG->autoflush(1);
+        for $n (1 .. 3) {
+            $c = $srv->accept or last;
+            ($head, $body) = read_request($c);
+            print $LOG "=== request $n\n$body\n";
+            print $c "HTTP/1.0 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n";
+            if ($n == 1) {
+                print $c '{"message":{"role":"assistant","tool_calls":[{"id":"call_s","function":{"name":"search","arguments":"{\"query\":\"perl one file agent\"}"}}]},"done":false}
+';
+                print $c '{"message":{"role":"assistant","content":""},"done":true}
+';
+            } elsif ($n == 2) {
+                print $c '{"message":{"role":"assistant","tool_calls":[{"id":"call_f","function":{"name":"fetch","arguments":"{\"url\":\"https://metacpan.org/pod/Agent\"}"}}]},"done":false}
+';
+                print $c '{"message":{"role":"assistant","content":""},"done":true}
+';
+            } else {
+                print $c '{"message":{"role":"assistant","content":"The Agent pod page covers a perl agent interface."},"done":false}
+';
+                print $c '{"message":{"role":"assistant","content":""},"done":true}
+';
+            }
+            close $c;
+        }
+    });
+    close $srv;
+
+    local $ENV{OA_SESSION_DIR} = $sessdir;
+    my ($out, $rc) = run_oa1($dir, $port, 'ollama', "-y --proxy 127.0.0.1:$pp", 'look up perl one file agent and fetch the top result');
+    kill 'TERM', $pid; waitpid($pid, 0);
+    kill 'TERM', $pids; waitpid($pids, 0);
+    is($rc, 0, 'proxy tools: exit 0') or diag($out);
+    like($out, qr/\*\*search\*\* `\{"query":"perl one file agent"\}` ok/, 'the model called the search tool');
+    like($out, qr/1\. Agent/, 'the search results came back as numbered output');
+    like($out, qr/https:\/\/metacpan\.org\/pod\/Agent/, 'the result url was shown');
+    like($out, qr/\*\*fetch\*\* `\{"url":"https:\/\/metacpan\.org\/pod\/Agent"\}` ok/, 'the model called the fetch tool');
+    like($out, qr/page body here/, 'the fetched page content came back');
+    like($out, qr/The Agent pod page covers a perl agent interface\./, 'the final answer was printed');
+
+    my @bodies = bodies_of($log);
+    is(scalar(@bodies), 3, 'proxy tools: three model calls, loop ended on a plain answer');
+    like($bodies[0], qr/"name":"search"/, 'first request: the tools array advertises search');
+    like($bodies[0], qr/"name":"fetch"/, 'first request: the tools array advertises fetch');
+    like($bodies[1], qr/"role":"tool","tool_call_id":"call_s"/, 'second request: the search result went back as role:tool');
+    like($bodies[1], qr/metacpan\.org\/pod\/Agent/, 'second request: the result text reached the model');
+    like($bodies[2], qr/"role":"tool","tool_call_id":"call_f"/, 'third request: the fetch result went back as role:tool');
+    like($bodies[2], qr/page body here/, 'third request: the page content reached the model');
+
+    my $pl = slurp($plog);
+    like($pl, qr/perl one file agent/, 'the proxy got the search query');
+    like($pl, qr/metacpan\.org\/pod\/Agent/, 'the proxy got the fetch url');
+    is(scalar(() = ($pl =~ /=== request/g)), 2, 'two proxy requests: one per tool');
+}
+
+# ---------------------------------------------------------------------------
+# 7. no proxy configured: the search tool fails with a message the model
+#    can relay to the human, and the loop still ends normally.
+# ---------------------------------------------------------------------------
+{
+    my $log = File::Spec->catfile($dir, 'noprox.log');
+    my $srv = IO::Socket::INET->new(
+        Listen => 8, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1,
+    ) or plan skip_all => "cannot listen: $!";
+    my $port = $srv->sockport;
+    my $pid = spawn(sub {
+        my ($n, $c, $head, $body);
+        my $LOG;
+        open($LOG, '>', $log) or exit 1;
+        $LOG->autoflush(1);
+        for $n (1 .. 2) {
+            $c = $srv->accept or last;
+            ($head, $body) = read_request($c);
+            print $LOG "=== request $n\n$body\n";
+            print $c "HTTP/1.0 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n";
+            if ($n == 1) {
+                print $c '{"message":{"role":"assistant","tool_calls":[{"id":"call_np","function":{"name":"search","arguments":"{\"query\":\"anything\"}"}}]},"done":false}
+';
+            } else {
+                print $c '{"message":{"role":"assistant","content":"The search could not run - no proxy is configured on this box."},"done":false}
+';
+            }
+            print $c '{"message":{"role":"assistant","content":""},"done":true}
+';
+            close $c;
+        }
+    });
+    close $srv;
+
+    my ($out, $rc) = run_oa1($dir, $port, 'ollama', '-y', 'search for anything');
+    kill 'TERM', $pid; waitpid($pid, 0);
+    is($rc, 0, 'no proxy: exit 0') or diag($out);
+    like($out, qr/\*\*search\*\* .* failed/, 'the search tool failed, visibly');
+    like($out, qr/no proxy set/, 'the failure says what the human must do');
+    like($out, qr/The search could not run/, 'the model relayed the problem in its answer');
+    my @bodies = bodies_of($log);
+    is(scalar(@bodies), 2, 'no proxy: the loop still ended, two calls');
+    like($bodies[1], qr/"role":"tool","tool_call_id":"call_np"/, 'the failed result still went back as role:tool');
+}
+
 done_testing;
