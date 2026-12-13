@@ -16,7 +16,7 @@ system('rm', '-f', '/tmp/oa-desk-child.log');
 my $cfg = OldAgent::Config->load(overrides => {
     provider => 'ollama',
     base_url => 'http://10.0.0.1:11434',
-    model    => 'qwen3.8',
+    model    => 'qwen4',
     thinking => '0',
     tools    => '1',
     approve  => 'auto',

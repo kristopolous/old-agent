@@ -17,18 +17,18 @@
 #   oa1 do "text"            one task, tools on
 #   oa1 models               what the endpoint serves
 #   oa1 config               the settings in use
-#   oa1 --base-url http://10.0.0.1:11434 --model qwen3.8 do "uptime?"
+#   oa1 --base-url http://10.0.0.1:11434 --model qwen4 do "uptime?"
 use strict;
 use Socket;
 use Config;
 
-my $VERSION = '0.1.20';
+my $VERSION = '0.1.21';
 
 # ---------------------------------------------------------------- state --
 my %cfg = (
     provider => 'ollama',
     base_url => 'http://9ol.es/11434',   # a public ollama; set base_url in ~/.oldagentrc for a local one
-    model    => 'qwen3.8',
+    model    => 'qwen4',
     api_key  => '',
     approve  => 'auto',      # ask | auto | off - auto by default: let it run; /no or /approve ask to opt back in
     tools    => 1,

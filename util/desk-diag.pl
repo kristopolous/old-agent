@@ -19,10 +19,10 @@ END { system('rm', '-rf', $fake_home) }
 my $which = $ENV{OA_DIAG_KIND} || 'ollama';
 my %cfgs = (
     ollama  => { provider => 'ollama',  base_url => 'http://10.0.0.1:11434',
-                 model => 'qwen3.8', thinking => '0', tools => '1',
+                 model => 'qwen4', thinking => '0', tools => '1',
                  approve => 'auto', max_tokens => '2048', api_key => '' },
     proxy   => { provider => 'openai-compat', base_url => 'https://9ol.es/11434',
-                 model => 'qwen3.8',
+                 model => 'qwen4',
                  api_key => ($ENV{OPENROUTER_API_KEY} || 'none'),
                  tools => '1', approve => 'auto', max_tokens => '2048' },
 );

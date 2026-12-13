@@ -58,7 +58,7 @@ copy running off the wire is still interactive. to pass flags, give perl the
 `-` that stands for the piped program:
 
 ```
-curl 9ol.es/oa | perl - --base-url http://10.0.0.1:11434 --model qwen3.8 do "uptime?"
+curl 9ol.es/oa | perl - --base-url http://10.0.0.1:11434 --model qwen4 do "uptime?"
 ```
 
 to keep a copy instead of fetching it each time (it has a shebang, so it is
@@ -233,7 +233,7 @@ read, write, edit, list, bash (with the same ask / auto / off approval on
 the terminal), done.
 
 ```
-perl oa1 --base-url http://10.0.0.1:11434 --model qwen3.8 models
+perl oa1 --base-url http://10.0.0.1:11434 --model qwen4 models
 perl oa1 ask "hello, in one sentence what are you?"
 perl oa1 do "what kind of computer do I have? one command is enough"
 perl oa1                 # a session: /model, /base, /approve, /help, /quit
@@ -242,7 +242,7 @@ perl oa1                 # a session: /model, /base, /approve, /help, /quit
 or, with no tree and no ftp, straight from the web: `curl 9ol.es/oa | perl`.
 
 it runs out of the box: with no `~/.oldagentrc` and no flags it talks to
-a public ollama (`http://9ol.es/11434`, model `qwen3.8`), over http so it
+a public ollama (`http://9ol.es/11434`, model `qwen4`), over http so it
 needs no TLS at all. Point it at a local model with `--base-url` / `--model`
 or one line in the rc, and the rc wins over the built-in default.
 
@@ -317,6 +317,13 @@ On the old box, `oa --proxy host:port` does what `/proxy host:port` does
 in the session (`--proxy off` ignores one the rc file set).
 
 ## changelog
+
+0.1.21
+- the default model moves from `qwen3.8` to `qwen4`. the public endpoint
+  (`http://9ol.es/11434`) now serves `qwen4`, and a bare `oa` / `oa1` with
+  no `~/.oldagentrc` and no flags talks to it out of the box. set
+  `model = qwen3.8` (or anything else) in the rc, or pass `--model`, to
+  use another one - the rc and flags still win over the built-in default.
 
 0.1.20
 - the agent can use the web now: `search` and `fetch` are model tools in
@@ -398,7 +405,7 @@ in the session (`--proxy off` ignores one the rc file set).
   edition; a guard stops it re-execing on the way back, so it cannot loop.
 - the out-of-box default is a public endpoint now. a bare `oa1` (or `oa` on
   an ollama provider) with no `~/.oldagentrc` and no flags talks to
-  `http://9ol.es/11434`, model `qwen3.8`, over http - so it needs no TLS at
+  `http://9ol.es/11434`, model `qwen4`, over http - so it needs no TLS at
   all and works the moment `curl 9ol.es/oa | perl` finishes. it was
   `http://127.0.0.1:11434` with no model, which only works if the box
   happens to run its own ollama. the rc file or `--base-url` / `--model`

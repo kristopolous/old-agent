@@ -152,7 +152,7 @@ sub finalize {
     # a public ollama, so a bare 'oa' runs out of the box on a box with no
     # local model; a local ollama is one 'base_url =' in the rc away
     if (!$self->{set}{model} && $v->{provider} eq 'ollama') {
-        $v->{model} = 'qwen3.8';
+        $v->{model} = 'qwen4';
     }
     if ($v->{provider} eq 'exec' && !length $v->{exec_cmd}) {
         $v->{exec_cmd} = $ENV{OA_EXEC} || 'cat';

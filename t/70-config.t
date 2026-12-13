@@ -50,7 +50,7 @@ is($c->get('base_url'), 'http://9ol.es/11434', 'ollama gets a default url');
 my $cdef = OldAgent::Config->load(no_files => 1, overrides => { provider => 'ollama' });
 $cdef->finalize;
 is($cdef->get('base_url'), 'http://9ol.es/11434', 'default ollama url is the public endpoint');
-is($cdef->get('model'), 'qwen3.8', 'default ollama model is qwen3.8');
+is($cdef->get('model'), 'qwen4', 'default ollama model is qwen4');
 is($c->get('model'), 'llama3', 'a model in the config file beats the default');
 
 # --- environment ------------------------------------------------------
