@@ -674,6 +674,34 @@ sub tcs_assemble {
     return $out;
 }
 
+# ollama wants tool_calls[].function.arguments in the history as an object,
+# not the json string the openai wire shape carries. fed a string, ollama's
+# parser hunts for the object's closing brace inside the string and dies
+# with "value looks like object, but can't find closing '}' symbol" (a 400)
+# on the continuation - the request that carries the echoed assistant
+# message and the tool results. so decode the string back into the object
+# here, at the door. the openai-compatible path keeps the string: that is
+# the shape openai sends and expects.
+sub ollama_tool_calls {
+    my ($tcs) = @_;
+    my @out;
+    my ($tc, $fn);
+    my %fn2;
+    for $tc (@$tcs) {
+        next unless ref($tc) eq 'HASH';
+        my %c = %$tc;
+        $fn = $c{function};
+        if (ref($fn) eq 'HASH' && !ref($fn->{arguments})) {
+            my ($d, $e) = json_dec($fn->{arguments});
+            %fn2 = %$fn;
+            $fn2{arguments} = $d if !$e && ref($d) eq 'HASH';
+            $c{function} = \%fn2;
+        }
+        push @out, \%c;
+    }
+    return \@out;
+}
+
 sub chat_ollama {
     my ($system, $msgs, $tokcb) = @_;
     my $base = $cfg{base_url};
@@ -690,7 +718,7 @@ sub chat_ollama {
     my @messages = ({ role => 'system', content => $system });
     for $m (@$msgs) {
         my %mm = ( role => $m->{role}, content => $m->{content} );
-        $mm{tool_calls} = $m->{tool_calls} if ref($m->{tool_calls}) eq 'ARRAY';
+        $mm{tool_calls} = ollama_tool_calls($m->{tool_calls}) if ref($m->{tool_calls}) eq 'ARRAY';
         $mm{tool_call_id} = $m->{tool_call_id} if defined $m->{tool_call_id} && length $m->{tool_call_id};
         push @messages, \%mm;
     }

@@ -154,6 +154,8 @@ sub run_oa1 {
     like($bodies[0], qr/"tools":\[\{.*"type":"function"/s, 'first call: the tools array was sent');
     unlike($bodies[0], qr/"role":"tool"/s, 'first call: no tool results yet');
     like($bodies[1], qr/"tool_calls":\[\{"function":\{.*"name":"write".*\},"id":"call_1","type":"function"\}\]/s, 'second call: the assistant echo keeps the calls in wire shape');
+    like($bodies[1], qr/"arguments":\{"content":"hi","path":"a\.txt"\}/, 'second call: ollama gets the arguments as an object, not a json string');
+    unlike($bodies[1], qr/"arguments":"/, 'second call: no json-string arguments - a real ollama 400s on those (missing closing brace)');
     like($bodies[1], qr/"content":"wrote 2 chars to a\.txt","role":"tool","tool_call_id":"call_1"/s, 'second call: the result goes back as a role:tool message naming its call');
 
     my @sess = glob(File::Spec->catfile($sessdir, 'sess-*.jsonl'));
@@ -209,6 +211,7 @@ sub run_oa1 {
     is(scalar(@bodies), 2, 'native openai: two model calls');
     like($bodies[0], qr/"tools":\[\{.*"type":"function"/s, 'first request: the tools array');
     like($bodies[1], qr/"tool_calls":\[\{"function":\{.*"name":"list".*\},"id":"call_9","type":"function"\}\]/s, 'second request: the assistant echo keeps the calls in wire shape');
+    like($bodies[1], qr/"arguments":"\{\\"path\\":\\"\.\\"\}"/, 'second request: openai keeps the arguments as a json string, its own wire shape');
     like($bodies[1], qr/"role":"tool","tool_call_id":"call_9"/, 'second request: the result is a role:tool message');
 }
 
