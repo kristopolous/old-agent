@@ -22,7 +22,7 @@ use strict;
 use Socket;
 use Config;
 
-my $VERSION = '0.1.21';
+my $VERSION = '0.1.22';
 
 # ---------------------------------------------------------------- state --
 my %cfg = (
@@ -1619,8 +1619,9 @@ sub run_tool {
 # the call as the human sees it, in simple markdown: the tool name in bold
 # and its arguments as one json object, braces and all, in a code span; the
 # status after. the call keeps its place on the line so an 80-column or a
-# phone screen both read it in one glance. this box borrows tls only through
-# curl, so the transcript stays free of fences - everything renders as text.
+# phone screen both read it in one glance. the shell's output goes in a
+# fenced ```shell block, the way markdown marks code; the other tools stay
+# indented as plain text.
 sub show_result {
     my ($c, $r) = @_;
     return if $cfg{quiet};
@@ -1630,9 +1631,28 @@ sub show_result {
     $line .= ' `' . $json . '`' if $json ne '{}';
     $line .= ' ' . ($r->{ok} ? 'ok' : 'failed');
     print $line, "\n";
-    # the whole result, nothing cut (the tool already clips it for the model);
-    # two spaces per line so it is visibly the machine's output
-    my @l = split(/\n/, $r->{output});
+    my $out = defined $r->{output} ? $r->{output} : '';
+    if (($c->{tool} || '') =~ /^(?:bash|sh|shell|exec|run)$/) {
+        # the whole result, nothing cut (the tool already clips it for the
+        # model), in a fenced shell block. the fence is made longer than the
+        # longest run of backticks inside the output, so an output that
+        # contains ``` cannot break the block open.
+        my $maxrun = 0;
+        while ($out =~ /(`+)/g) {
+            my $n = length($1);
+            $maxrun = $n if $n > $maxrun;
+        }
+        my $fence = '`' x ($maxrun + 3);
+        print $fence, "shell\n";
+        my @l = split(/\n/, $out);
+        my $i;
+        for $i (0 .. $#l) { print fold($l[$i]), "\n" }
+        print $fence, "\n";
+        return;
+    }
+    # the other tools: two spaces per line so it is visibly the machine's
+    # output
+    my @l = split(/\n/, $out);
     my $i;
     for $i (0 .. $#l) { print "  ", fold($l[$i]), "\n" }
 }

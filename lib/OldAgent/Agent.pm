@@ -306,7 +306,30 @@ sub _run_one {
     }
     my $r = $self->{tools}->call($name, $args);
     $r->{args} = $args;
+    $self->_tool_result($r);
     return $r;
+}
+
+# the shell's output as the human sees it: a fenced ```shell block, the way
+# markdown marks code, so a renderer shows it as code instead of prose. the
+# fence is made longer than the longest run of backticks inside the output,
+# so an output that contains ``` cannot break the block open. only the shell
+# gets this; the other tools' output reaches the model in the result block
+# and stays out of the transcript.
+sub _tool_result {
+    my ($self, $r) = @_;
+    return unless defined $r->{tool}
+        && $r->{tool} =~ /^(?:bash|sh|shell|exec|run)$/;
+    my $out = defined $r->{output} ? $r->{output} : '';
+    $out =~ s/\s+$//;
+    return unless length $out;
+    my $maxrun = 0;
+    while ($out =~ /(`+)/g) {
+        my $n = length($1);
+        $maxrun = $n if $n > $maxrun;
+    }
+    my $fence = '`' x ($maxrun + 3);
+    $self->_emit_md(join("\n", $fence . 'shell', $out, $fence));
 }
 
 # the call as the human sees it, in simple markdown: the tool name in bold,

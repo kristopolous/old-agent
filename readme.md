@@ -318,6 +318,22 @@ in the session (`--proxy off` ignores one the rc file set).
 
 ## changelog
 
+0.1.22
+- the shell's output is fenced now: when the bash tool runs, its output is
+  printed in a fenced `shell` block in the transcript, the way markdown
+  marks code, so a renderer shows it as code instead of prose. `oa` prints
+  the output too (it used to show only the call); `oa1` switches its shell
+  output from a plain indent to the fence. the other tools keep their old
+  lines. a fence is made longer than the longest run of backticks inside
+  the output, so an output containing backticks cannot break it open.
+- native tool calling on ollama completes a round now. ollama wants
+  `tool_calls[].function.arguments` in the history as an object, not the
+  json string the openai wire shape carries; fed a string, ollama answers
+  the continuation with http 400 and "value looks like object, but can't
+  find closing '}' symbol". oa1 decodes the string back into the object at
+  the door to `/api/chat`; the openai-compatible path keeps the string,
+  which is that wire's shape.
+
 0.1.21
 - the default model moves from `qwen3.8` to `qwen4`. the public endpoint
   (`http://9ol.es/11434`) now serves `qwen4`, and a bare `oa` / `oa1` with
