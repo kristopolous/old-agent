@@ -318,6 +318,17 @@ in the session (`--proxy off` ignores one the rc file set).
 
 ## changelog
 
+0.1.23
+- fragmented tool calls on the openai path no longer run as half-json
+  calls. ollama's `/v1/chat/completions` answers with a call split into
+  fragments even when streaming is off - name and id on the first element,
+  the arguments json piece by piece in later ones with an empty name -
+  and oa1 treated each fragment as a whole call, so every tool failed
+  with "the tool arguments are not json". named elements now start a call,
+  unnamed ones continue it; whole calls pass through untouched. the openai
+  path also rescues junk glued onto the arguments object (a trailing brace
+  no longer throws the call away), the way the streaming path already did.
+
 0.1.22
 - the shell's output is fenced now: when the bash tool runs, its output is
   printed in a fenced `shell` block in the transcript, the way markdown

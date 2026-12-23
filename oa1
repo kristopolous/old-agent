@@ -22,7 +22,7 @@ use strict;
 use Socket;
 use Config;
 
-my $VERSION = '0.1.22';
+my $VERSION = '0.1.23';
 
 # ---------------------------------------------------------------- state --
 my %cfg = (
@@ -674,6 +674,37 @@ sub tcs_assemble {
     return $out;
 }
 
+# ollama's openai-compatible layer answers with tool calls split into
+# fragments even when streaming is off: the name and id on the first
+# element, the arguments json arriving piece by piece in later elements
+# with an empty name and a junk id of its own. merge the fragments back
+# into whole calls - a named element starts a call, an unnamed one
+# continues the last. a server that sends whole calls (every element
+# named, the openai contract) passes through untouched.
+sub merge_tcs_fragments {
+    my ($tcs) = @_;
+    my @out;
+    my ($tc, $f, $cur, $a, $ca);
+    for $tc (@$tcs) {
+        next unless ref($tc) eq 'HASH' && ref($tc->{function}) eq 'HASH';
+        $f = $tc->{function};
+        if (defined $f->{name} && length $f->{name}) {
+            $cur = { id => $tc->{id},
+                     function => { name => $f->{name}, arguments => $f->{arguments} } };
+            push @out, $cur;
+            next;
+        }
+        next unless $cur;
+        $a = $f->{arguments};
+        next unless defined $a;
+        $a = json_enc($a) if ref($a);
+        $ca = $cur->{function}{arguments};
+        $ca = '' unless defined $ca;
+        $cur->{function}{arguments} = $ca . $a;
+    }
+    return \@out;
+}
+
 # ollama wants tool_calls[].function.arguments in the history as an object,
 # not the json string the openai wire shape carries. fed a string, ollama's
 # parser hunts for the object's closing brace inside the string and dies
@@ -779,6 +810,11 @@ sub chat_openai {
     my $ch = (ref($d) eq 'HASH' && ref($d->{choices}) eq 'ARRAY') ? $d->{choices}[0] : undef;
     return (undef, "no choices in the reply from $base", undef) unless ref($ch) eq 'HASH';
     my $msg = $ch->{message};
+    # ollama splits tool calls into fragments on this wire too; rejoin them
+    # before anything looks at them, or each fragment runs as a call of its
+    # own and the arguments are half a json object.
+    $msg->{tool_calls} = merge_tcs_fragments($msg->{tool_calls})
+        if ref($msg) eq 'HASH' && ref($msg->{tool_calls}) eq 'ARRAY';
     my $text = ref($msg) eq 'HASH' ? $msg->{content} : $ch->{text};
     $text = '' unless defined $text;
     my $tcs;
@@ -794,9 +830,21 @@ sub chat_openai {
             $args = '{}' unless defined $args && length $args;
             my ($dec, $e2) = json_dec($args);
             if ($e2) {
-                push @$tcs, { id => ($tc->{id} || ''), name => $tc->{function}{name},
-                              args => {}, error => 'the tool arguments are not json: ' . $e2 };
-                next;
+                # models glue junk onto the object sometimes - a trailing
+                # brace, a stray word: json_dec refuses the whole string,
+                # so rescue the first balanced object inside it, the way
+                # tcs_assemble does on the streaming path.
+                my $obj = first_json_object($args);
+                if (defined $obj) {
+                    my ($d2, $e3);
+                    ($d2, $e3) = json_dec($obj);
+                    $dec = $d2 if !$e3;
+                }
+                if (ref($dec) ne 'HASH') {
+                    push @$tcs, { id => ($tc->{id} || ''), name => $tc->{function}{name},
+                                  args => {}, error => 'the tool arguments are not json: ' . $e2 };
+                    next;
+                }
             }
             $dec = {} unless ref($dec) eq 'HASH';
             my $id = $tc->{id};

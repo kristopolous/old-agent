@@ -216,6 +216,63 @@ sub run_oa1 {
 }
 
 # ---------------------------------------------------------------------------
+# 2b. native on the openai path, but the server fragments the calls the way
+#     ollama's openai-compatible layer does even with streaming off: the
+#     name and id on the first element, the arguments json piece by piece in
+#     later elements with an empty name. oa1 must rejoin the fragments into
+#     whole calls, not run each fragment as a call of its own.
+# ---------------------------------------------------------------------------
+{
+    my $h;
+    open($h, '>', File::Spec->catfile($dir, 'hello.txt')) or die "hello.txt: $!";
+    print $h "hello\n";
+    close $h;
+
+    my $log = File::Spec->catfile($dir, 'frag.log');
+    my $srv = IO::Socket::INET->new(
+        Listen => 8, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1,
+    ) or plan skip_all => "cannot listen: $!";
+    my $port = $srv->sockport;
+    my $pid = spawn(sub {
+        my ($n, $c, $head, $body);
+        my $LOG;
+        open($LOG, '>', $log) or exit 1;
+        $LOG->autoflush(1);
+        for $n (1 .. 2) {
+            $c = $srv->accept or last;
+            ($head, $body) = read_request($c);
+            print $LOG "=== request $n\n$body\n";
+            print $c "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n";
+            if ($n == 1) {
+                # one list call, in ollama's fragment shape: name+id first,
+                # then the arguments json split across unnamed elements.
+                print $c '{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[' .
+                    '{"index":0,"id":"frag_a","type":"function","function":{"name":"list","arguments":"{\\"path\\":"}},' .
+                    '{"index":0,"id":"frag_b","type":"function","function":{"name":"","arguments":"\\".\\"}"}}]}}]}';
+            } else {
+                print $c '{"choices":[{"index":0,"message":{"role":"assistant","content":"The directory holds hello.txt."}}]}';
+            }
+            close $c;
+        }
+    });
+    close $srv;
+
+    local $ENV{OA_SESSION_DIR} = $sessdir;
+    my ($out, $rc) = run_oa1($dir, $port, 'openai', '-y', 'what is in this directory?');
+    kill 'TERM', $pid; waitpid($pid, 0);
+    is($rc, 0, 'fragmented calls: exit 0') or diag($out);
+    unlike($out, qr/not json/, 'fragmented calls: no fragment ran as a half-json call');
+    like($out, qr/\*\*list\*\* `\{"path":"\."\}` ok/, 'the fragments were rejoined into one list call');
+    like($out, qr/hello\.txt\s+6/, 'the listing shows the file and its size');
+    like($out, qr/The directory holds hello\.txt\./, 'the final answer was printed');
+
+    my @bodies = bodies_of($log);
+    is(scalar(@bodies), 2, 'fragmented calls: two model calls');
+    like($bodies[1], qr/"tool_calls":\[\{"function":\{"arguments":"\{\\"path\\":\\"\.\\"\}","name":"list"\},"id":"frag_a"/,
+        'the echo carries one whole call, the first fragment\'s id, the rejoined arguments');
+}
+
+# ---------------------------------------------------------------------------
 # 3. the fallback. an endpoint that refuses the tools parameter (an old
 #    server, a gateway that drops unknown fields) gets one fight: oa1 drops
 #    native for the rest of the session and finishes on the fence protocol.
