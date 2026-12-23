@@ -153,7 +153,8 @@ oa-proxy           the companion bridge for legacy boxes (see below)
 
 In the REPL: `/help`, `/model`, `/provider <name|url>`, `/base-url`, `/tools`,
 `/yes`, `/undo`, `/history`, `/save`, `/load`, `/cd`, `/sh cmd`, `/paste`,
-`/fmt on|off`, `/editor`, `/version`, `/doctor`, `/proxy <host:port|off>`.
+`/fmt on|off`, `/editor`, `/version`, `/doctor`, `/proxy <host:port|off>`,
+`/bug`.
 
 `/provider` takes either a provider name (`openai`, `ollama`, `anthropic`,
 `exec`, `echo`) or a base URL — `https://9ol.es/11434` — in which case the
@@ -190,6 +191,7 @@ CommonMark, so `**bold**`, `*slant*`, `_underscore_`, `` `code` ``,
 oa                     entry point
 oa-proxy               the companion bridge (modern perl, no old-Perl rules)
 oa1                    the one-file edition for perl 5.001 (OPENSTEP, SunOS 4)
+oa-bug.php             where /bug posts: one json file per report in oa-bugs/
 lib/OldAgent.pm        version, config discovery
 lib/OldAgent/CLI.pm    flags and the REPL
 lib/OldAgent/Agent.pm  the loop, the system prompt, approvals
@@ -317,6 +319,14 @@ On the old box, `oa --proxy host:port` does what `/proxy host:port` does
 in the session (`--proxy off` ignores one the rc file set).
 
 ## changelog
+
+0.1.24
+- `/bug`: describe the bug or what you were doing, and the description plus
+  the session log are posted as json to the bug endpoint (`oa-bug.php`, set
+  with `bug_url` in the rc or `--bug-url`), which drops one file per report
+  into `oa-bugs/`. pure posting: the endpoint has no retrieval, so reports
+  are collected by scp-ing the directory over. both editions have it, and
+  `oa-bug.php` ships in the repo.
 
 0.1.23
 - fragmented tool calls on the openai path no longer run as half-json

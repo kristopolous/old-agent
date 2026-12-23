@@ -21,8 +21,9 @@
 use strict;
 use Socket;
 use Config;
+use Sys::Hostname ();
 
-my $VERSION = '0.1.23';
+my $VERSION = '0.1.24';
 
 # ---------------------------------------------------------------- state --
 my %cfg = (
@@ -43,6 +44,7 @@ my %cfg = (
     noconfig => 0,
     system_extra => '',
     proxy      => '',        # oa-proxy host:port, for web search (/search)
+    bug_url    => 'http://9ol.es/oa-bug.php',   # /bug posts here (oa-bug.php)
 );
 my @hist;                    # { role => ..., content => ... }
 my $session_file = '';       # the live transcript (jsonl), appended to as it happens
@@ -1810,6 +1812,7 @@ usage: oa1 [flags] [command] [text]
 flags
   --provider P     ollama (default, native /api/chat) | openai (/v1/chat/completions)
   --base-url URL   http://host:port, or https://host when curl or wget
+  --bug-url URL    where /bug posts reports (default the public oa-bug.php)
                    is on the box to carry the TLS
   --model NAME     model id
   --proxy HOST:PORT an oa-proxy to run web search through (/search)
@@ -1859,6 +1862,8 @@ in the session:
   /resume FILE     pick up a saved session and keep going
   /proxy HOST:PORT an oa-proxy for web search (off to clear)
   /search Q        web search through the proxy (keenable); needs /proxy first
+  /bug             describe a problem; the description and this session's
+                   log are posted to the bug endpoint (bug_url in the rc)
 
 anything else is a message to the model. the flags are command line only:
 `oa1 help` lists them.
@@ -1917,6 +1922,7 @@ sub repl {
                 }
             }
             elsif ($cmd eq 'search' || $cmd eq 'web') { search_via_proxy($arg); }
+            elsif ($cmd eq 'bug')                     { bug_report() }
             else { print "unknown command /$cmd (try /help)\n" }
             next;
         }
@@ -1928,6 +1934,53 @@ sub repl {
     }
     print "\n";
     session_end_notice();
+}
+
+# /bug: describe what went wrong, and the description plus this session's
+# log are posted to the bug endpoint (oa-bug.php), which drops them into
+# oa-bugs/ as one json file each. pure posting - there is nothing to
+# retrieve, you scp the directory over when you want to look.
+sub bug_report {
+    my $desc;
+    print "describe the bug or what you were doing: ";
+    $desc = $have_tty ? <TTY> : <STDIN>;
+    $desc = '' unless defined $desc;
+    chomp $desc;
+    $desc =~ s/^\s+//;
+    $desc =~ s/\s+$//;
+    unless (length $desc) { print "(nothing to send)\n"; return }
+    print "Thanks we'll send that and the log file off!\n";
+    my ($st, $body, $err) = bug_send($desc);
+    print "(the send failed: $err)\n" if $err;
+    print "(the send failed: http $st)\n" if !$err && $st != 200;
+}
+
+# build the report and post it. returns (status, body, error) like http_req.
+sub bug_send {
+    my ($desc) = @_;
+    my $url = $cfg{bug_url};
+    return (0, '', 'no bug_url set') unless defined $url && length $url;
+    my $log = '';
+    if (length $session_file && open(BL, "<$session_file")) {
+        local $/;
+        $log = <BL>;
+        close BL;
+        $log = '' unless defined $log;
+        $log = substr($log, -65536) if length($log) > 65536;   # keep the tail
+    }
+    my %rep = (
+        desc     => $desc,
+        ver      => $VERSION,
+        edition  => 'oa1',
+        provider => $cfg{provider},
+        base_url => $cfg{base_url},
+        model    => $cfg{model},
+        host     => Sys::Hostname::hostname(),
+        perl     => "$]",
+        turns    => scalar(@hist),
+        log      => $log,
+    );
+    return http_req('POST', $url, json_enc(\%rep), undef);
 }
 
 # is the configured model in the list? (perl 5.001 cannot parse grep({...} LIST))
@@ -2107,6 +2160,7 @@ sub main {
         $opt = shift @args;
         if    ($opt eq '--provider')  { $cfg{provider} = shift @args; $cfg{provider} = 'openai' if $cfg{provider} =~ /^openai/ }
         elsif ($opt eq '--base-url' || $opt eq '--base') { $cfg{base_url} = shift @args }
+        elsif ($opt eq '--bug-url')   { $cfg{bug_url} = shift @args }
         elsif ($opt eq '--model')     { $cfg{model} = shift @args }
         elsif ($opt eq '--key')       { $cfg{api_key} = shift @args }
         elsif ($opt eq '--turns')     { $cfg{turns} = shift @args }

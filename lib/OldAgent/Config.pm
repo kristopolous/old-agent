@@ -28,6 +28,7 @@ my %DEFAULT = (
     system_extra => '',
     exec_cmd     => '',
     proxy        => '',          # oa-proxy addr (host:port); routes https via modern box
+    bug_url      => 'http://9ol.es/oa-bug.php',   # /bug posts here (oa-bug.php)
     verbose      => '0',
 );
 

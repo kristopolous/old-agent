@@ -15,6 +15,7 @@ use OldAgent::Provider ();
 use OldAgent::Tools ();
 use OldAgent::Agent ();
 use OldAgent::Doctor ();
+use OldAgent::HTTP ();
 use OldAgent::JSON ();
 use OldAgent::Textfmt ();
 
@@ -450,6 +451,49 @@ sub repl_command {
             . ($res->{keyless} ? 'keyless' : 'keyed') . ")\n";
         return;
     }
+    if ($c eq 'bug') {
+        my $url = $cfg->get('bug_url');
+        unless (defined $url && length $url) {
+            print "no bug endpoint set (bug_url in the rc)\n";
+            return;
+        }
+        my $desc = _read_line($a{term}, 'describe the bug or what you were doing: ');
+        $desc = '' unless defined $desc;
+        chomp $desc;
+        $desc =~ s/^\s+//;
+        $desc =~ s/\s+$//;
+        unless (length $desc) { print "(nothing to send)\n"; return }
+        print "Thanks we'll send that and the log file off!\n";
+        my $log = OldAgent::JSON::encode($agent->history);
+        $log = '' unless defined $log;
+        $log = substr($log, -65536) if length($log) > 65536;   # keep the tail
+        my %rep = (
+            desc     => $desc,
+            ver      => OldAgent::version(),
+            edition  => 'oa',
+            provider => $cfg->get('provider'),
+            base_url => $cfg->get('base_url'),
+            model    => $cfg->get('model'),
+            host     => (eval { require Sys::Hostname; Sys::Hostname::hostname() } || ''),
+            uname    => OldAgent::Util::uname(),
+            perl     => "$]",
+            turns    => scalar @{ $agent->history },
+            log      => $log,
+        );
+        my $r = OldAgent::HTTP::request(
+            url     => $url,
+            method  => 'POST',
+            headers => { 'Content-Type' => 'application/json' },
+            body    => OldAgent::JSON::encode(\%rep),
+            timeout => 30,
+        );
+        if (!$r->{ok}) { print "(the send failed: $r->{error})\n"; return }
+        if ($r->{status} != 200) {
+            my $m = defined $r->{body} ? substr($r->{body}, 0, 120) : '';
+            print "(the send failed: http $r->{status}" . (length $m ? ": $m" : '') . ")\n";
+        }
+        return;
+    }
     if ($c eq 'provider' || $c eq 'base-url' || $c eq 'url') {
         if ($c ne 'provider') {
             if (@r) {
@@ -793,6 +837,8 @@ sub _repl_help {
   /provider        wizard: protocol, base url, key - or /provider <name|url>
   /base-url [URL]  show or set the endpoint url
   /search Q        web search through the proxy (keenable); needs /proxy first
+  /bug             describe a problem; the description and this session's
+                   log are posted to the bug endpoint (bug_url in the rc)
   /turns [N]       how many tool round trips per message
   /tools [on|off]  show tools, or switch them
   /yes  /no        run bash without asking / ask first
